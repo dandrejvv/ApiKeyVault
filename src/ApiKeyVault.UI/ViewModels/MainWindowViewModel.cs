@@ -1509,18 +1509,17 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 var existing = _session.Payload.Entries.FirstOrDefault(e => e.Id == KeyDialogEditingId);
                 if (existing != null)
                 {
-                    existing.Expires = expires;
-                    existing.ReviewBy = expires;
-                    existing.IsCompromised = KeyDialogIsCompromised;
-                    existing.IsRevoked = KeyDialogIsRevoked;
-                    existing.Tags = parsedTags;
-
+                    string? trimmedComment = string.IsNullOrWhiteSpace(KeyDialogComment) ? null : KeyDialogComment.Trim();
                     _session.EditEntry(
                         existing.Id,
+                        newProvider: provider,
                         newName: name,
-                        newComment: string.IsNullOrWhiteSpace(KeyDialogComment) ? null : KeyDialogComment.Trim(),
+                        newComment: trimmedComment,
+                        clearComment: trimmedComment == null,
                         newExpires: expires,
                         newReviewBy: expires,
+                        clearExpires: !expires.HasValue,
+                        clearReviewBy: !expires.HasValue,
                         isCompromised: KeyDialogIsCompromised,
                         isRevoked: KeyDialogIsRevoked,
                         tags: parsedTags);
@@ -1533,7 +1532,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                     UpdateEntries();
                     SelectedEntry = FilteredEntries.FirstOrDefault(e => e.Id == existing.Id);
                     IsAddKeyDialogOpen = false;
-                    SyncStatusText = $"Updated {existing.Provider}/{name}";
+                    SyncStatusText = $"Updated {existing.Provider}/{existing.Name}";
                 }
             }
             else

@@ -250,6 +250,29 @@ public class MainWindowViewModelTests : IDisposable
     }
 
     [Fact]
+    public void EditKeyDialog_UpdatesProviderInAddress()
+    {
+        var createResult = VaultManager.CreateVault(_vaultPath, "test-pass", "MAIN-PC", FastKdf, _deviceStore, _stateManager);
+        createResult.Session.AddEntry("giutlab", "personal/dev", "glpat-secret-123456");
+        createResult.Session.Dispose();
+
+        var vm = CreateViewModel();
+        Assert.Equal("giutlab/personal/dev", vm.SelectedEntry!.Address);
+
+        vm.OpenEditKeyDialogCommand.Execute(null);
+        vm.KeyDialogAddress = "gitlab/personal/dev";
+        vm.SaveKeyDialogCommand.Execute(null);
+
+        Assert.False(vm.IsAddKeyDialogOpen);
+        Assert.Equal("gitlab/personal/dev", vm.SelectedEntry!.Address);
+        Assert.Equal("gitlab", vm.SelectedEntry.Provider);
+        Assert.Equal("GitLab", vm.SelectedEntry.ProviderDisplayName);
+
+        var reloaded = CreateViewModel();
+        Assert.Equal("gitlab/personal/dev", reloaded.SelectedEntry!.Address);
+    }
+
+    [Fact]
     public void AddKeyDialog_WithCalendarExpirationDate_AndPresetShortcuts()
     {
         VaultManager.CreateVault(_vaultPath, "test-pass", "MAIN-PC", FastKdf, _deviceStore, _stateManager);

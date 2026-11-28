@@ -146,6 +146,14 @@ public class VaultLifecycleTests : IDisposable
         session.EditEntry("openai/work-key", newComment: "Updated comment");
         Assert.Equal("Updated comment", session.FindEntry("openai/work-key")!.Comment);
 
+        // Edit provider and clear comment
+        session.EditEntry(entry.Id, newProvider: "anthropic", clearComment: true);
+        Assert.Null(session.FindEntry("openai/work-key"));
+        var moved = session.FindEntry("anthropic/work-key")!;
+        Assert.Equal("anthropic", moved.Provider);
+        Assert.Null(moved.Comment);
+        session.EditEntry(entry.Id, newProvider: "openai");
+
         // Rotate
         session.RotateSecret("openai/work-key", "sk-test-secret-2");
         var rotated = session.FindEntry("openai/work-key")!;

@@ -216,24 +216,35 @@ public sealed class VaultSession : IDisposable
         bool? isRevoked = null,
         List<string>? tags = null,
         bool clearExpires = false,
-        bool clearReviewBy = false)
+        bool clearReviewBy = false,
+        string? newProvider = null,
+        bool clearComment = false)
     {
         var entry = FindEntry(idOrAddress, allowShortName: false)
             ?? throw new KeyNotFoundException($"Entry '{idOrAddress}' not found.");
 
-        if (!string.IsNullOrWhiteSpace(newName) && !string.Equals(entry.Name, newName, StringComparison.OrdinalIgnoreCase))
+        string targetProvider = string.IsNullOrWhiteSpace(newProvider)
+            ? entry.Provider
+            : newProvider.Trim().ToLowerInvariant();
+        string targetName = string.IsNullOrWhiteSpace(newName)
+            ? entry.Name
+            : newName.Trim().ToLowerInvariant();
+
+        if (!string.Equals(entry.Provider, targetProvider, StringComparison.Ordinal) ||
+            !string.Equals(entry.Name, targetName, StringComparison.Ordinal))
         {
-            string normName = newName.Trim().ToLowerInvariant();
             if (Payload.Entries.Any(e => e.Id != entry.Id &&
-                                         string.Equals(e.Provider, entry.Provider, StringComparison.OrdinalIgnoreCase) &&
-                                         string.Equals(e.Name, normName, StringComparison.OrdinalIgnoreCase)))
+                                         string.Equals(e.Provider, targetProvider, StringComparison.OrdinalIgnoreCase) &&
+                                         string.Equals(e.Name, targetName, StringComparison.OrdinalIgnoreCase)))
             {
-                throw new InvalidOperationException($"An entry already exists for '{entry.Provider}/{normName}'.");
+                throw new InvalidOperationException($"An entry already exists for '{targetProvider}/{targetName}'.");
             }
-            entry.Name = normName;
+            entry.Provider = targetProvider;
+            entry.Name = targetName;
         }
 
         if (newComment != null) entry.Comment = newComment;
+        if (clearComment) entry.Comment = null;
         if (newSource != null) entry.Source = newSource;
         if (newExpires.HasValue) entry.Expires = newExpires;
         if (newReviewBy.HasValue) entry.ReviewBy = newReviewBy;
