@@ -4,6 +4,17 @@ All notable user-facing changes to **ApiKeyVault** are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-11-28
+
+### Added
+- **Device Enrollment on Passphrase Unlock:** Added a *"Remember this device (unlock automatically next time)"* option (enabled by default) and enrollment status notices on the Lock Screen so synced or existing vaults unlocked with a passphrase auto-unlock on subsequent launches.
+
+### Security
+- **Clear Device Key on Explicit Lock:** Locking the vault now removes the local device credential from Windows Credential Manager so reopening requires your master passphrase (or recovery code), while closing without locking preserves automatic startup unlock.
+
+### Fixed
+- **Clean Re-enrollment & Startup Error Reporting:** Re-enrolling the same machine replaces its prior lockbox instead of creating duplicate device entries, and startup device-unlock errors (such as tampering or rollback) are surfaced on the Lock Screen instead of failing silently.
+
 ## [0.1.1] - 2026-11-27
 
 ### Added
