@@ -86,6 +86,18 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private string? _unlockErrorMessage;
 
+    [ObservableProperty]
+    private bool _enrolDeviceOnUnlock = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowEnrolDeviceCheckbox))]
+    private bool _isTargetDeviceEnrolled;
+
+    [ObservableProperty]
+    private string? _lockScreenEnrollmentNotice;
+
+    public bool ShowEnrolDeviceCheckbox => !IsRecoveryUnlockMode && !IsTargetDeviceEnrolled;
+
     public ObservableCollection<RecentVaultItemViewModel> RecentVaults { get; } = [];
 
     // Unlocked Workspace Properties
@@ -259,9 +271,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             if (existingRecent != null)
             {
                 TargetVaultPath = existingRecent.FullPath;
-                IsFirstRun = false;
-                IsLocked = true;
-                IsUnlocked = false;
+                TrySilentDeviceUnlockOrShowLockScreen(existingRecent.FullPath);
                 return;
             }
 
@@ -271,19 +281,30 @@ public sealed partial class MainWindowViewModel : ViewModelBase
             return;
         }
 
-        // Try silent device unlock
-        try
+        TrySilentDeviceUnlockOrShowLockScreen(vaultPath);
+    }
+
+    private void TrySilentDeviceUnlockOrShowLockScreen(string vaultPath)
+    {
+        var enrollment = VaultManager.CheckDeviceEnrollment(vaultPath, _deviceKeyStore);
+        if (enrollment == DeviceEnrollmentState.Enrolled)
         {
-            var session = VaultManager.OpenWithDevice(vaultPath, _deviceKeyStore, _localStateManager);
-            AttachSession(session);
+            try
+            {
+                var session = VaultManager.OpenWithDevice(vaultPath, _deviceKeyStore, _localStateManager);
+                AttachSession(session);
+                return;
+            }
+            catch (Exception ex)
+            {
+                UnlockErrorMessage = ex.Message;
+            }
         }
-        catch
-        {
-            // Lock screen
-            IsFirstRun = false;
-            IsLocked = true;
-            IsUnlocked = false;
-        }
+
+        IsFirstRun = false;
+        IsLocked = true;
+        IsUnlocked = false;
+        RefreshTargetVaultEnrollment();
     }
 
     private void RefreshRecentVaults(AppLocalState? state = null)
@@ -357,6 +378,19 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         {
             r.IsActive = string.Equals(r.FullPath, value, StringComparison.OrdinalIgnoreCase);
         }
+        RefreshTargetVaultEnrollment();
+    }
+
+    private void RefreshTargetVaultEnrollment()
+    {
+        var enrollment = VaultManager.CheckDeviceEnrollment(TargetVaultPath, _deviceKeyStore);
+        IsTargetDeviceEnrolled = enrollment == DeviceEnrollmentState.Enrolled;
+        LockScreenEnrollmentNotice = enrollment switch
+        {
+            DeviceEnrollmentState.NotEnrolled => "This device isn't enrolled for automatic unlock yet.",
+            DeviceEnrollmentState.RemovedFromVault => "This device was removed from this vault. Unlock with your passphrase to re-enrol it.",
+            _ => null
+        };
     }
 
     private void AttachSession(VaultSession session)
@@ -605,6 +639,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         IsFirstRun = false;
         IsLocked = true;
         IsUnlocked = false;
+        RefreshTargetVaultEnrollment();
     }
 
     [RelayCommand]
@@ -871,7 +906,26 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         try
         {
             var session = VaultManager.OpenWithPassphrase(TargetVaultPath, UnlockPassphrase, _deviceKeyStore, _localStateManager);
+            bool newlyEnrolled = false;
+            try
+            {
+                if (EnrolDeviceOnUnlock && !session.IsDeviceEnrolled)
+                {
+                    session.EnrolDevice(Environment.MachineName);
+                    newlyEnrolled = true;
+                }
+            }
+            catch
+            {
+                session.Dispose();
+                throw;
+            }
+
             AttachSession(session);
+            if (newlyEnrolled)
+            {
+                SyncStatusText = $"Enrolled {session.CurrentDeviceName} · automatic unlock enabled";
+            }
         }
         catch (Exception ex)
         {
@@ -884,6 +938,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
     // and enrol this device if it isn't already.
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowEnrolDeviceCheckbox))]
     private bool _isRecoveryUnlockMode;
 
     [ObservableProperty]
@@ -995,8 +1050,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         IsSecretPeeking = false;
         ResetRecoveryDialog();
         ResetRecoveryUnlock();
-        _session?.Dispose();
-        _session = null;
+        if (_session != null)
+        {
+            _deviceKeyStore.Remove(_session.Header.VaultId);
+            _session.Dispose();
+            _session = null;
+        }
         IsUnlocked = false;
         IsLocked = true;
         SelectedEntry = null;
@@ -1004,6 +1063,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         FilteredEntries.Clear();
         UnlockPassphrase = string.Empty;
         UnlockErrorMessage = null;
+        RefreshTargetVaultEnrollment();
     }
 
     [RelayCommand]
@@ -1022,6 +1082,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         FilteredEntries.Clear();
         UnlockPassphrase = string.Empty;
         UnlockErrorMessage = null;
+        RefreshTargetVaultEnrollment();
 
         var state = _localStateManager.Load();
         RefreshRecentVaults(state);

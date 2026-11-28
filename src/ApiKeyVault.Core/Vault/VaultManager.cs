@@ -6,6 +6,14 @@ using ApiKeyVault.Core.Sync;
 
 namespace ApiKeyVault.Core.Vault;
 
+public enum DeviceEnrollmentState
+{
+    Unknown,
+    NotEnrolled,
+    Enrolled,
+    RemovedFromVault
+}
+
 public sealed record VaultCreationResult(
     VaultSession Session,
     string RecoveryCode
@@ -13,6 +21,37 @@ public sealed record VaultCreationResult(
 
 public static class VaultManager
 {
+    public static DeviceEnrollmentState CheckDeviceEnrollment(
+        string? vaultPath,
+        IDeviceKeyStore? deviceKeyStore = null)
+    {
+        if (string.IsNullOrWhiteSpace(vaultPath) || !File.Exists(vaultPath))
+        {
+            return DeviceEnrollmentState.Unknown;
+        }
+
+        try
+        {
+            deviceKeyStore ??= DeviceKeyStoreFactory.CreateDefault();
+            byte[] fileBytes = File.ReadAllBytes(vaultPath);
+            var parsed = VaultFileFormat.ParseContainer(fileBytes);
+            var deviceSecret = deviceKeyStore.Get(parsed.Header.VaultId);
+            if (deviceSecret == null)
+            {
+                return DeviceEnrollmentState.NotEnrolled;
+            }
+
+            bool hasLockbox = parsed.Header.Lockboxes.Any(l =>
+                l.LockboxId == deviceSecret.LockboxId && l.Kind == "device");
+            return hasLockbox
+                ? DeviceEnrollmentState.Enrolled
+                : DeviceEnrollmentState.RemovedFromVault;
+        }
+        catch
+        {
+            return DeviceEnrollmentState.Unknown;
+        }
+    }
     public static VaultCreationResult CreateVault(
         string vaultPath,
         string passphrase,

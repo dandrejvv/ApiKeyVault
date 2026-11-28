@@ -179,6 +179,36 @@ public class VaultLifecycleTests : IDisposable
             VaultManager.OpenWithDevice(_vaultPath, _deviceStore, _stateManager));
     }
 
+    [Fact]
+    public void CheckDeviceEnrollment_ReportsNotEnrolled_Enrolled_AndRemoved()
+    {
+        Assert.Equal(DeviceEnrollmentState.Unknown, VaultManager.CheckDeviceEnrollment(_vaultPath, _deviceStore));
+
+        var result = VaultManager.CreateVault(
+            _vaultPath, "test-pass", "MAIN-PC", FastKdf, _deviceStore, _stateManager);
+        using var session = result.Session;
+
+        Assert.Equal(DeviceEnrollmentState.Enrolled, VaultManager.CheckDeviceEnrollment(_vaultPath, _deviceStore));
+
+        var otherStore = new InMemoryDeviceKeyStore();
+        Assert.Equal(DeviceEnrollmentState.NotEnrolled, VaultManager.CheckDeviceEnrollment(_vaultPath, otherStore));
+
+        // Enrol secondary device, then remove it from vault
+        var otherKey = CryptoPrimitives.GenerateRandomBytes(32);
+        session.EnrolDevice("SECOND-PC", otherKey);
+        var secondEntry = session.Payload.LockboxRegistry.Single(r => r.Name == "SECOND-PC");
+        otherStore.Set(session.Header.VaultId, new DeviceSecret(secondEntry.LockboxId, otherKey, Convert.FromBase64String(session.Payload.IdentitySecret)));
+        Assert.Equal(DeviceEnrollmentState.Enrolled, VaultManager.CheckDeviceEnrollment(_vaultPath, otherStore));
+
+        session.RemoveDevices(["SECOND-PC"]);
+        Assert.Equal(DeviceEnrollmentState.RemovedFromVault, VaultManager.CheckDeviceEnrollment(_vaultPath, otherStore));
+
+        // Re-enrolling with the same device name replaces the prior lockbox rather than duplicating it
+        session.EnrolDevice("MAIN-PC");
+        Assert.Single(session.Payload.LockboxRegistry, r => r.Kind == "device" && r.Name == "MAIN-PC");
+        Assert.Single(session.Header.Lockboxes, l => l.Kind == "device");
+    }
+
     public void Dispose()
     {
         try

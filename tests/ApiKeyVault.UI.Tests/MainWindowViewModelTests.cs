@@ -1,3 +1,4 @@
+using ApiKeyVault.Core;
 using ApiKeyVault.Core.Cryptography;
 using ApiKeyVault.Core.Model;
 using ApiKeyVault.Core.Storage;
@@ -463,14 +464,19 @@ public class MainWindowViewModelTests : IDisposable
         Assert.True(vm.IsUnlocked);
         Assert.False(vm.IsRecoveryUnlockMode);
         Assert.Empty(vm.RecoveryUnlockCode);
-        vm.LockCommand.Execute(null);
 
-        using (VaultManager.OpenWithPassphrase(_vaultPath, "brand-new-pass", new InMemoryDeviceKeyStore(), _stateManager)) { }
-        Assert.ThrowsAny<Exception>(() => VaultManager.OpenWithPassphrase(_vaultPath, "forgotten-pass", new InMemoryDeviceKeyStore(), _stateManager));
+        // Device was enrolled during recovery before locking
         using (var deviceSession = VaultManager.OpenWithDevice(_vaultPath, newDeviceStore, _stateManager))
         {
             Assert.True(deviceSession.IsDeviceEnrolled);
         }
+
+        // Locking removes the device key from this machine
+        vm.LockCommand.Execute(null);
+        Assert.Throws<VaultAccessDeniedException>(() => VaultManager.OpenWithDevice(_vaultPath, newDeviceStore, _stateManager));
+
+        using (VaultManager.OpenWithPassphrase(_vaultPath, "brand-new-pass", new InMemoryDeviceKeyStore(), _stateManager)) { }
+        Assert.ThrowsAny<Exception>(() => VaultManager.OpenWithPassphrase(_vaultPath, "forgotten-pass", new InMemoryDeviceKeyStore(), _stateManager));
     }
 
     [Fact]
@@ -606,6 +612,90 @@ public class MainWindowViewModelTests : IDisposable
         // Visible badges
         Assert.Equal(2, item.VisibleTagBadges.Count);
         Assert.False(item.HasOverflowTags);
+    }
+
+    [Fact]
+    public void PassphraseUnlock_EnrolsUnenrolledDevice_AndLockRemovesDeviceKey()
+    {
+        var createResult = VaultManager.CreateVault(_vaultPath, "test-pass", "CREATOR-PC", FastKdf, _deviceStore, _stateManager);
+        createResult.Session.Dispose();
+
+        // Simulate a new device that has no credential for this vault yet
+        var freshStore = new InMemoryDeviceKeyStore();
+        var vm = new MainWindowViewModel(freshStore, _stateManager, defaultVaultPath: _vaultPath);
+
+        Assert.True(vm.IsLocked);
+        Assert.False(vm.IsTargetDeviceEnrolled);
+        Assert.True(vm.ShowEnrolDeviceCheckbox);
+        Assert.True(vm.EnrolDeviceOnUnlock);
+        Assert.Contains("isn't enrolled", vm.LockScreenEnrollmentNotice);
+
+        // Unlock without enrolling first -> stays unenrolled
+        vm.EnrolDeviceOnUnlock = false;
+        vm.UnlockPassphrase = "test-pass";
+        vm.UnlockCommand.Execute(null);
+        Assert.True(vm.IsUnlocked);
+        Assert.Null(freshStore.Get(VaultFileFormat.ParseContainer(File.ReadAllBytes(_vaultPath)).Header.VaultId));
+
+        vm.LockCommand.Execute(null);
+        Assert.True(vm.IsLocked);
+        Assert.False(vm.IsTargetDeviceEnrolled);
+
+        // Unlock with EnrolDeviceOnUnlock = true -> enrolls this device
+        vm.EnrolDeviceOnUnlock = true;
+        vm.UnlockPassphrase = "test-pass";
+        vm.UnlockCommand.Execute(null);
+        Assert.True(vm.IsUnlocked);
+
+        // Next launch (closed without locking) auto-unlocks silently
+        var relaunchedVm = new MainWindowViewModel(freshStore, _stateManager, defaultVaultPath: _vaultPath);
+        Assert.True(relaunchedVm.IsUnlocked);
+        Assert.False(relaunchedVm.IsLocked);
+
+        // Explicit Lock removes the local device key and requires passphrase again even after relaunch
+        relaunchedVm.LockCommand.Execute(null);
+        Assert.True(relaunchedVm.IsLocked);
+        Assert.False(relaunchedVm.IsTargetDeviceEnrolled);
+        Assert.True(relaunchedVm.ShowEnrolDeviceCheckbox);
+
+        var afterLockVm = new MainWindowViewModel(freshStore, _stateManager, defaultVaultPath: _vaultPath);
+        Assert.True(afterLockVm.IsLocked);
+        Assert.False(afterLockVm.IsUnlocked);
+
+        // Re-unlocking with passphrase re-enrols without creating duplicate device entries
+        afterLockVm.UnlockPassphrase = "test-pass";
+        afterLockVm.UnlockCommand.Execute(null);
+        Assert.True(afterLockVm.IsUnlocked);
+    }
+
+    [Fact]
+    public void RemovedDevice_ShowsNotice_AndReEnrolsOnPassphraseUnlock()
+    {
+        var createResult = VaultManager.CreateVault(_vaultPath, "test-pass", "ADMIN-PC", FastKdf, _deviceStore, _stateManager);
+        using (var adminSession = createResult.Session)
+        {
+            var removedStore = new InMemoryDeviceKeyStore();
+            var removedKey = CryptoPrimitives.GenerateRandomBytes(32);
+            adminSession.EnrolDevice("LAPTOP-02", removedKey);
+            var reg = adminSession.Payload.LockboxRegistry.Single(r => r.Name == "LAPTOP-02");
+            removedStore.Set(adminSession.Header.VaultId, new DeviceSecret(reg.LockboxId, removedKey, Convert.FromBase64String(adminSession.Payload.IdentitySecret)));
+
+            // Remove LAPTOP-02 from another device
+            adminSession.RemoveDevices(["LAPTOP-02"]);
+
+            var vm = new MainWindowViewModel(removedStore, _stateManager, defaultVaultPath: _vaultPath);
+            Assert.True(vm.IsLocked);
+            Assert.False(vm.IsTargetDeviceEnrolled);
+            Assert.Contains("removed from this vault", vm.LockScreenEnrollmentNotice);
+
+            // Unlocking with passphrase re-enrols this device
+            vm.UnlockPassphrase = "test-pass";
+            vm.UnlockCommand.Execute(null);
+            Assert.True(vm.IsUnlocked);
+
+            var relaunched = new MainWindowViewModel(removedStore, _stateManager, defaultVaultPath: _vaultPath);
+            Assert.True(relaunched.IsUnlocked);
+        }
     }
 
     public void Dispose()

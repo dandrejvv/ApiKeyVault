@@ -346,6 +346,17 @@ public sealed class VaultSession : IDisposable
 
     public void EnrolDevice(string deviceName, byte[]? customDevicePriv = null)
     {
+        // Replace any stale lockbox for this same device name (e.g. re-enrolling after Lock or OS reinstall)
+        var existingSameName = Payload.LockboxRegistry
+            .Where(r => r.Kind == "device" && string.Equals(r.Name, deviceName, StringComparison.OrdinalIgnoreCase))
+            .Select(r => r.LockboxId)
+            .ToHashSet();
+        if (existingSameName.Count > 0)
+        {
+            Header.Lockboxes.RemoveAll(l => existingSameName.Contains(l.LockboxId));
+            Payload.LockboxRegistry.RemoveAll(r => existingSameName.Contains(r.LockboxId));
+        }
+
         // Generate or use device key
         byte[] devPriv = customDevicePriv ?? CryptoPrimitives.GenerateRandomBytes(CryptoConstants.X25519KeySize);
         byte[] devPub = CryptoPrimitives.ComputeX25519PublicKey(devPriv);

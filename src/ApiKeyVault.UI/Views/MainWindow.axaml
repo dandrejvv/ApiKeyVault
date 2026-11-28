@@ -291,17 +291,34 @@
                         </Border>
 
                         <!-- Passphrase Field -->
-                        <TextBox PasswordChar="•" Text="{Binding UnlockPassphrase}"
-                                 IsVisible="{Binding !IsRecoveryUnlockMode}"
-                                 AutomationProperties.AutomationId="Unlock.Passphrase"
-                                 Watermark="Master passphrase" Height="42">
-                            <TextBox.InnerLeftContent>
-                                <c:Icon Data="{StaticResource Icon.Lock}" Width="15" Height="15" Margin="12,0,0,0" Foreground="{StaticResource OnSurfaceDimBrush}" />
-                            </TextBox.InnerLeftContent>
-                            <TextBox.KeyBindings>
-                                <KeyBinding Gesture="Enter" Command="{Binding UnlockCommand}" />
-                            </TextBox.KeyBindings>
-                        </TextBox>
+                        <StackPanel Spacing="10" IsVisible="{Binding !IsRecoveryUnlockMode}">
+                            <TextBox PasswordChar="•" Text="{Binding UnlockPassphrase}"
+                                     AutomationProperties.AutomationId="Unlock.Passphrase"
+                                     Watermark="Master passphrase" Height="42">
+                                <TextBox.InnerLeftContent>
+                                    <c:Icon Data="{StaticResource Icon.Lock}" Width="15" Height="15" Margin="12,0,0,0" Foreground="{StaticResource OnSurfaceDimBrush}" />
+                                </TextBox.InnerLeftContent>
+                                <TextBox.KeyBindings>
+                                    <KeyBinding Gesture="Enter" Command="{Binding UnlockCommand}" />
+                                </TextBox.KeyBindings>
+                            </TextBox>
+
+                            <!-- Enrol device option (shown when device is not enrolled yet) -->
+                            <CheckBox IsChecked="{Binding EnrolDeviceOnUnlock}"
+                                      IsVisible="{Binding ShowEnrolDeviceCheckbox}"
+                                      AutomationProperties.AutomationId="Unlock.EnrolDevice"
+                                      Content="Remember this device (unlock automatically next time)"
+                                      FontSize="12" Foreground="{StaticResource OnSurfaceMutedBrush}" />
+
+                            <!-- Enrollment status hint -->
+                            <Border Classes="banner neutral"
+                                    IsVisible="{Binding LockScreenEnrollmentNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                <Grid ColumnDefinitions="Auto, *">
+                                    <c:Icon Data="{StaticResource Icon.Monitor}" Width="14" Height="14" Foreground="{StaticResource OnSurfaceMutedBrush}" Margin="0,0,10,0" />
+                                    <TextBlock Grid.Column="1" Text="{Binding LockScreenEnrollmentNotice}" Foreground="{StaticResource OnSurfaceMutedBrush}" FontSize="11.5" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
 
                         <!-- Recovery Code + New Passphrase -->
                         <StackPanel Spacing="12" IsVisible="{Binding IsRecoveryUnlockMode}" IsEnabled="{Binding !IsUnlockBusy}">

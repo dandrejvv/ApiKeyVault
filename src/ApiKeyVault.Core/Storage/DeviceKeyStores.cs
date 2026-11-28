@@ -86,7 +86,10 @@ public sealed class WindowsCredentialManagerKeyStore : IDeviceKeyStore
         }
 
         string target = GetTarget(vaultId);
-        CredentialManager.DeleteCredential(target);
+        if (CredentialManager.ReadCredential(target) != null)
+        {
+            CredentialManager.DeleteCredential(target);
+        }
     }
 }
 
