@@ -4,6 +4,18 @@ All notable user-facing changes to **ApiKeyVault** are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-11-29
+
+### Added
+- **Vault Access Management UI:** Added a **Vault Access** modal in the desktop app to view vault credentials, rename the current device, remove other enrolled devices (with confirmation and automatic vault-key rotation), change the master passphrase, and replace the recovery code.
+
+### Fixed
+- **Edit Key Provider Segment:** Editing the provider portion of a key address in the Edit Key dialog now updates and persists the provider cleanly instead of keeping the original provider.
+- **Current Device Recognition & Rename Safety:** Recognizes the current enrolled device even when unlocked via passphrase, prevents removing the active device, and rejects empty or duplicate device names.
+
+### Changed
+- **Documentation Preview:** Updated the desktop dashboard preview screenshot in `README.md`.
+
 ## [0.1.2] - 2026-11-28
 
 ### Added
