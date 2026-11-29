@@ -265,6 +265,26 @@ public class HeadlessVisualTests : IDisposable
         Assert.Contains("wide", listPane.Classes);
     }
 
+    [AvaloniaFact]
+    public void RenderAccessDialog()
+    {
+        VaultManager.CreateVault(_vaultPath, "P@ssw0rd", "MAIN-PC", FastKdf, _deviceStore, _stateManager).Session.Dispose();
+        using (var laptopSession = VaultManager.OpenWithPassphrase(_vaultPath, "P@ssw0rd", new InMemoryDeviceKeyStore(), _stateManager))
+        {
+            laptopSession.EnrolDevice("LAPTOP-02");
+        }
+
+        var vm = new MainWindowViewModel(_deviceStore, _stateManager, defaultVaultPath: _vaultPath);
+        var window = new MainWindow { DataContext = vm, Width = 1080, Height = 720 };
+        window.Show();
+
+        vm.OpenAccessDialogCommand.Execute(null);
+        Assert.True(vm.IsAccessDialogOpen);
+        var frame = window.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        frame.Save(Path.Combine(_artifactDir, "10_access_dialog.png"));
+    }
+
     public void Dispose()
     {
         try

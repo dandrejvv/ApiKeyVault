@@ -217,6 +217,29 @@ public class VaultLifecycleTests : IDisposable
         Assert.Single(session.Header.Lockboxes, l => l.Kind == "device");
     }
 
+    [Fact]
+    public void RenameDevice_WhenOpenedWithPassphrase_RenamesEnrolledDevice_AndBlocksDuplicates()
+    {
+        VaultManager.CreateVault(
+            _vaultPath, "test-pass", "MAIN-PC", FastKdf, _deviceStore, _stateManager).Session.Dispose();
+
+        using (var laptopSession = VaultManager.OpenWithPassphrase(_vaultPath, "test-pass", new InMemoryDeviceKeyStore(), _stateManager))
+        {
+            laptopSession.EnrolDevice("LAPTOP-02");
+        }
+
+        // Open via passphrase on the enrolled MAIN-PC machine
+        using var passSession = VaultManager.OpenWithPassphrase(_vaultPath, "test-pass", _deviceStore, _stateManager);
+        passSession.RenameDevice("WORKSTATION-01");
+
+        Assert.Equal("Passphrase", passSession.Payload.LockboxRegistry.Single(r => r.Kind == "passphrase").Name);
+        Assert.Equal("WORKSTATION-01", passSession.CurrentDeviceName);
+        Assert.Contains(passSession.Payload.LockboxRegistry, r => r.Kind == "device" && r.Name == "WORKSTATION-01");
+
+        Assert.Throws<InvalidOperationException>(() => passSession.RenameDevice("laptop-02"));
+        Assert.Throws<InvalidOperationException>(() => passSession.RemoveDevices(["WORKSTATION-01"]));
+    }
+
     public void Dispose()
     {
         try

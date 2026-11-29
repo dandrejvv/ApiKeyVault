@@ -721,6 +721,98 @@ public class MainWindowViewModelTests : IDisposable
         }
     }
 
+    [Fact]
+    public void AccessDialog_ListsDevices_RenamesCurrent_AndRemovesSelected()
+    {
+        VaultManager.CreateVault(_vaultPath, "test-pass", "MAIN-PC", FastKdf, _deviceStore, _stateManager).Session.Dispose();
+
+        // Simulate two additional devices enrolling from their own credential stores
+        var laptopStore = new InMemoryDeviceKeyStore();
+        using (var laptopSession = VaultManager.OpenWithPassphrase(_vaultPath, "test-pass", laptopStore, _stateManager))
+        {
+            laptopSession.EnrolDevice("LAPTOP-02");
+        }
+        using (var oldSession = VaultManager.OpenWithPassphrase(_vaultPath, "test-pass", new InMemoryDeviceKeyStore(), _stateManager))
+        {
+            oldSession.EnrolDevice("OLD-SURFACE");
+        }
+
+        var vm = CreateViewModel();
+        Assert.True(vm.IsUnlocked);
+        Assert.Equal("3 devices", vm.DeviceCountText);
+
+        vm.OpenAccessDialogCommand.Execute(null);
+        Assert.True(vm.IsAccessDialogOpen);
+        Assert.Equal(3, vm.AccessDevices.Count);
+        Assert.True(vm.HasCurrentDevice);
+        Assert.False(vm.HasNoOtherDevices);
+
+        var current = vm.AccessDevices.Single(d => d.IsCurrentDevice);
+        Assert.Equal("MAIN-PC", current.Name);
+        Assert.False(current.CanRemove);
+
+        // Rename current device
+        vm.AccessRenameDeviceInput = "DESK-01";
+        vm.RenameCurrentDeviceCommand.Execute(null);
+        Assert.Null(vm.AccessErrorMessage);
+        Assert.Contains(vm.AccessDevices, d => d.IsCurrentDevice && d.Name == "DESK-01");
+
+        // Remove the two other devices together
+        foreach (var d in vm.AccessDevices.Where(d => d.CanRemove))
+        {
+            d.IsSelected = true;
+        }
+        Assert.True(vm.HasSelectedDevicesToRemove);
+
+        vm.RequestRemoveSelectedDevicesCommand.Execute(null);
+        Assert.True(vm.IsRemoveDevicesConfirmVisible);
+
+        vm.ConfirmRemoveDevicesCommand.Execute(null);
+        Assert.False(vm.IsRemoveDevicesConfirmVisible);
+        Assert.Single(vm.AccessDevices);
+        Assert.True(vm.HasNoOtherDevices);
+        Assert.Equal("1 device", vm.DeviceCountText);
+
+        // Removed device can no longer open the vault, while DESK-01 still can
+        Assert.Throws<VaultAccessDeniedException>(() => VaultManager.OpenWithDevice(_vaultPath, laptopStore, _stateManager));
+        using var check = VaultManager.OpenWithDevice(_vaultPath, _deviceStore, _stateManager);
+        Assert.Equal("DESK-01", check.CurrentDeviceName);
+    }
+
+    [Fact]
+    public async Task AccessDialog_ChangePassphrase_ValidatesAndRotates()
+    {
+        VaultManager.CreateVault(_vaultPath, "old-pass-123", "MAIN-PC", FastKdf, _deviceStore, _stateManager).Session.Dispose();
+
+        var vm = CreateViewModel();
+        vm.OpenAccessDialogCommand.Execute(null);
+        vm.ToggleChangePassphraseCommand.Execute(null);
+        Assert.True(vm.IsChangePassphraseOpen);
+
+        // Wrong current passphrase
+        vm.AccessCurrentPassphrase = "wrong-pass";
+        vm.AccessNewPassphrase = "new-pass-456";
+        vm.AccessConfirmPassphrase = "new-pass-456";
+        await vm.ChangePassphraseCommand.ExecuteAsync(null);
+        Assert.Contains("incorrect", vm.AccessErrorMessage);
+        Assert.Empty(vm.AccessCurrentPassphrase);
+
+        // Valid passphrase change
+        vm.AccessCurrentPassphrase = "old-pass-123";
+        vm.AccessNewPassphrase = "new-pass-456";
+        vm.AccessConfirmPassphrase = "new-pass-456";
+        await vm.ChangePassphraseCommand.ExecuteAsync(null);
+
+        Assert.Null(vm.AccessErrorMessage);
+        Assert.False(vm.IsChangePassphraseOpen);
+        Assert.Empty(vm.AccessNewPassphrase);
+        Assert.Empty(vm.AccessConfirmPassphrase);
+
+        Assert.Throws<VaultAccessDeniedException>(() => VaultManager.OpenWithPassphrase(_vaultPath, "old-pass-123", new InMemoryDeviceKeyStore(), _stateManager));
+        using var opened = VaultManager.OpenWithPassphrase(_vaultPath, "new-pass-456", new InMemoryDeviceKeyStore(), _stateManager);
+        Assert.NotNull(opened);
+    }
+
     public void Dispose()
     {
         try

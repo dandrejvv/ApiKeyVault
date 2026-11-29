@@ -44,11 +44,31 @@ public sealed class VaultSession : IDisposable
         _localStateManager = localStateManager;
     }
 
+    public string? CurrentDeviceLockboxId
+    {
+        get
+        {
+            if (Payload.LockboxRegistry.Any(r => r.LockboxId == _activeLockboxId && r.Kind == "device"))
+            {
+                return _activeLockboxId;
+            }
+
+            var stored = _deviceKeyStore.Get(Header.VaultId);
+            if (stored != null && Payload.LockboxRegistry.Any(r => r.LockboxId == stored.LockboxId && r.Kind == "device"))
+            {
+                return stored.LockboxId;
+            }
+
+            return null;
+        }
+    }
+
     public string CurrentDeviceName
     {
         get
         {
-            var reg = Payload.LockboxRegistry.FirstOrDefault(r => r.LockboxId == _activeLockboxId);
+            string? devId = CurrentDeviceLockboxId;
+            var reg = devId != null ? Payload.LockboxRegistry.FirstOrDefault(r => r.LockboxId == devId) : null;
             return reg?.Name ?? Environment.MachineName;
         }
     }
@@ -422,7 +442,7 @@ public sealed class VaultSession : IDisposable
                 throw new InvalidOperationException($"Cannot remove '{match.Name}' ({match.Kind}): only devices can be removed.");
             }
 
-            if (match.LockboxId == _activeLockboxId)
+            if (match.LockboxId == _activeLockboxId || match.LockboxId == CurrentDeviceLockboxId)
             {
                 throw new InvalidOperationException("You cannot remove the device you are currently using. Remove it from another device.");
             }
@@ -460,10 +480,24 @@ public sealed class VaultSession : IDisposable
 
     public void RenameDevice(string newDeviceName)
     {
-        var reg = Payload.LockboxRegistry.FirstOrDefault(r => r.LockboxId == _activeLockboxId)
-            ?? throw new InvalidOperationException("Current device registry not found.");
+        if (string.IsNullOrWhiteSpace(newDeviceName))
+        {
+            throw new ArgumentException("Device name cannot be empty.", nameof(newDeviceName));
+        }
 
-        reg.Name = newDeviceName;
+        string trimmed = newDeviceName.Trim();
+        string? deviceLockboxId = CurrentDeviceLockboxId;
+        var reg = (deviceLockboxId != null ? Payload.LockboxRegistry.FirstOrDefault(r => r.LockboxId == deviceLockboxId) : null)
+            ?? throw new InvalidOperationException("This device is not enrolled in this vault.");
+
+        if (Payload.LockboxRegistry.Any(r => r.Kind == "device" &&
+                                             r.LockboxId != reg.LockboxId &&
+                                             string.Equals(r.Name, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException($"Another device is already named '{trimmed}'.");
+        }
+
+        reg.Name = trimmed;
         Save();
     }
 

@@ -411,6 +411,12 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         UpdateEntries();
         SyncStatusText = "Encrypted & Active";
         LastSyncTimeText = DateTimeOffset.Now.ToString("HH:mm:ss");
+        UpdateDeviceCountText();
+    }
+
+    private void UpdateDeviceCountText()
+    {
+        if (_session == null) return;
         int deviceCount = _session.Payload.LockboxRegistry.Count(r => r.Kind == "device");
         DeviceCountText = deviceCount == 1 ? "1 device" : $"{deviceCount} devices";
     }
@@ -804,6 +810,298 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         SyncStatusText = "Recovery code saved";
     }
 
+    // --- Vault Access Dialog (Devices, Passphrase, Recovery Code) ---
+
+    [ObservableProperty]
+    private bool _isAccessDialogOpen;
+
+    [ObservableProperty]
+    private bool _isAccessBusy;
+
+    [ObservableProperty]
+    private string? _accessErrorMessage;
+
+    [ObservableProperty]
+    private string? _accessStatusMessage;
+
+    [ObservableProperty]
+    private string _accessPassphraseMeta = string.Empty;
+
+    [ObservableProperty]
+    private string _accessRecoveryMeta = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasCurrentDevice;
+
+    [ObservableProperty]
+    private string _accessRenameDeviceInput = string.Empty;
+
+    [ObservableProperty]
+    private bool _isChangePassphraseOpen;
+
+    [ObservableProperty]
+    private string _accessCurrentPassphrase = string.Empty;
+
+    [ObservableProperty]
+    private string _accessNewPassphrase = string.Empty;
+
+    [ObservableProperty]
+    private string _accessConfirmPassphrase = string.Empty;
+
+    [ObservableProperty]
+    private bool _isRemoveDevicesConfirmVisible;
+
+    [ObservableProperty]
+    private string _pendingRemoveDeviceSummary = string.Empty;
+
+    private List<string> _pendingRemoveDeviceIds = [];
+
+    public ObservableCollection<AccessDeviceItemViewModel> AccessDevices { get; } = [];
+
+    public bool HasSelectedDevicesToRemove => AccessDevices.Any(d => d.CanRemove && d.IsSelected);
+
+    public bool HasNoOtherDevices => !AccessDevices.Any(d => d.CanRemove);
+
+    [RelayCommand]
+    private void OpenAccessDialog()
+    {
+        if (_session == null) return;
+        ResetAccessDialogState();
+        RefreshAccessData();
+        IsAccessDialogOpen = true;
+    }
+
+    [RelayCommand]
+    private void CloseAccessDialog()
+    {
+        if (IsAccessBusy) return;
+        ResetAccessDialogState();
+        IsAccessDialogOpen = false;
+    }
+
+    [RelayCommand]
+    private void ToggleChangePassphrase()
+    {
+        IsChangePassphraseOpen = !IsChangePassphraseOpen;
+        AccessCurrentPassphrase = string.Empty;
+        AccessNewPassphrase = string.Empty;
+        AccessConfirmPassphrase = string.Empty;
+        AccessErrorMessage = null;
+        AccessStatusMessage = null;
+    }
+
+    [RelayCommand]
+    private async Task ChangePassphraseAsync()
+    {
+        if (_session == null || IsAccessBusy) return;
+
+        if (string.IsNullOrEmpty(AccessCurrentPassphrase))
+        {
+            AccessErrorMessage = "Enter your current passphrase to continue.";
+            return;
+        }
+        if (AccessNewPassphrase.Length < 8)
+        {
+            AccessErrorMessage = "New passphrase must be at least 8 characters long.";
+            return;
+        }
+        if (AccessNewPassphrase != AccessConfirmPassphrase)
+        {
+            AccessErrorMessage = "The new passphrases don't match.";
+            return;
+        }
+
+        IsAccessBusy = true;
+        AccessErrorMessage = null;
+        AccessStatusMessage = null;
+        string vaultPath = _session.VaultPath;
+        string currentPass = AccessCurrentPassphrase;
+        string newPass = AccessNewPassphrase;
+        var session = _session;
+
+        try
+        {
+            bool verified = await Task.Run(() =>
+            {
+                try
+                {
+                    using var verify = VaultManager.OpenWithPassphrase(vaultPath, currentPass, new InMemoryDeviceKeyStore(), _localStateManager);
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+            });
+
+            if (!verified)
+            {
+                AccessErrorMessage = "Current passphrase is incorrect.";
+                return;
+            }
+
+            await Task.Run(() => session.ChangePassphrase(newPass));
+
+            AccessCurrentPassphrase = string.Empty;
+            AccessNewPassphrase = string.Empty;
+            AccessConfirmPassphrase = string.Empty;
+            IsChangePassphraseOpen = false;
+            RefreshAccessData();
+            AccessStatusMessage = "Passphrase changed and vault key rotated. Remember to update your password manager.";
+            SyncStatusText = "Passphrase changed · vault key rotated";
+        }
+        catch (Exception ex)
+        {
+            AccessErrorMessage = ex.Message;
+        }
+        finally
+        {
+            AccessCurrentPassphrase = string.Empty;
+            IsAccessBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void RenameCurrentDevice()
+    {
+        if (_session == null || IsAccessBusy) return;
+        AccessErrorMessage = null;
+        AccessStatusMessage = null;
+
+        try
+        {
+            _session.RenameDevice(AccessRenameDeviceInput);
+            RefreshAccessData();
+            AccessStatusMessage = $"Renamed this device to '{_session.CurrentDeviceName}'.";
+            SyncStatusText = $"Renamed device to {_session.CurrentDeviceName}";
+        }
+        catch (Exception ex)
+        {
+            AccessErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void RequestRemoveSelectedDevices()
+    {
+        var selected = AccessDevices.Where(d => d.CanRemove && d.IsSelected).ToList();
+        if (selected.Count == 0) return;
+
+        _pendingRemoveDeviceIds = selected.Select(d => d.LockboxId).ToList();
+        PendingRemoveDeviceSummary = string.Join(", ", selected.Select(d => d.Name));
+        IsRemoveDevicesConfirmVisible = true;
+        AccessErrorMessage = null;
+        AccessStatusMessage = null;
+    }
+
+    [RelayCommand]
+    private void RequestRemoveSingleDevice(AccessDeviceItemViewModel? device)
+    {
+        if (device == null || !device.CanRemove) return;
+
+        _pendingRemoveDeviceIds = [device.LockboxId];
+        PendingRemoveDeviceSummary = device.Name;
+        IsRemoveDevicesConfirmVisible = true;
+        AccessErrorMessage = null;
+        AccessStatusMessage = null;
+    }
+
+    [RelayCommand]
+    private void CancelRemoveDevices()
+    {
+        _pendingRemoveDeviceIds = [];
+        PendingRemoveDeviceSummary = string.Empty;
+        IsRemoveDevicesConfirmVisible = false;
+    }
+
+    [RelayCommand]
+    private void ConfirmRemoveDevices()
+    {
+        if (_session == null || _pendingRemoveDeviceIds.Count == 0 || IsAccessBusy) return;
+
+        AccessErrorMessage = null;
+        AccessStatusMessage = null;
+        string removedSummary = PendingRemoveDeviceSummary;
+
+        try
+        {
+            _session.RemoveDevices(_pendingRemoveDeviceIds);
+            CancelRemoveDevices();
+            RefreshAccessData();
+            UpdateDeviceCountText();
+            AccessStatusMessage = $"Removed {removedSummary} and rotated the vault key.";
+            SyncStatusText = $"Removed {removedSummary} · vault key rotated";
+        }
+        catch (Exception ex)
+        {
+            AccessErrorMessage = ex.Message;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenRecoveryFromAccess()
+    {
+        if (IsAccessBusy) return;
+        ResetAccessDialogState();
+        IsAccessDialogOpen = false;
+        OpenRecoveryDialog();
+    }
+
+    private void RefreshAccessData()
+    {
+        if (_session == null) return;
+
+        var now = DateTimeOffset.UtcNow;
+        var passEntry = _session.Payload.LockboxRegistry.FirstOrDefault(r => r.Kind == "passphrase");
+        AccessPassphraseMeta = passEntry != null
+            ? $"Added {passEntry.Created.LocalDateTime:yyyy-MM-dd} · Last used {FormatRelativeDays(passEntry.LastUsed, now)}"
+            : "Active";
+
+        var recEntry = _session.Payload.LockboxRegistry.FirstOrDefault(r => r.Kind == "recovery");
+        AccessRecoveryMeta = recEntry != null
+            ? $"Added {recEntry.Created.LocalDateTime:yyyy-MM-dd} · Last used {FormatRelativeDays(recEntry.LastUsed, now)}"
+            : "Active";
+
+        string? currentDeviceId = _session.CurrentDeviceLockboxId;
+        HasCurrentDevice = currentDeviceId != null;
+        AccessRenameDeviceInput = HasCurrentDevice ? _session.CurrentDeviceName : string.Empty;
+
+        AccessDevices.Clear();
+        foreach (var reg in _session.Payload.LockboxRegistry.Where(r => r.Kind == "device"))
+        {
+            bool isCurrent = reg.LockboxId == currentDeviceId;
+            AccessDevices.Add(new AccessDeviceItemViewModel(
+                reg.LockboxId,
+                reg.Name,
+                reg.Created,
+                reg.LastUsed,
+                isCurrent,
+                now,
+                () => OnPropertyChanged(nameof(HasSelectedDevicesToRemove))));
+        }
+
+        OnPropertyChanged(nameof(HasSelectedDevicesToRemove));
+        OnPropertyChanged(nameof(HasNoOtherDevices));
+    }
+
+    private static string FormatRelativeDays(DateTimeOffset? timestamp, DateTimeOffset now)
+    {
+        if (!timestamp.HasValue) return "never";
+        int days = Math.Max(0, (int)(now - timestamp.Value).TotalDays);
+        return days == 0 ? "today" : days == 1 ? "1 day ago" : $"{days} days ago";
+    }
+
+    private void ResetAccessDialogState()
+    {
+        AccessErrorMessage = null;
+        AccessStatusMessage = null;
+        IsChangePassphraseOpen = false;
+        AccessCurrentPassphrase = string.Empty;
+        AccessNewPassphrase = string.Empty;
+        AccessConfirmPassphrase = string.Empty;
+        CancelRemoveDevices();
+    }
+
     private void ShowRecoveryCode(string code, bool isNewVault)
     {
         string[] groups = CrockfordBase32.GetGroups(code);
@@ -1050,6 +1348,8 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         IsSecretPeeking = false;
         ResetRecoveryDialog();
         ResetRecoveryUnlock();
+        ResetAccessDialogState();
+        IsAccessDialogOpen = false;
         if (_session != null)
         {
             _deviceKeyStore.Remove(_session.Header.VaultId);
@@ -1072,6 +1372,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         _remaskTimer?.Stop();
         IsSecretRevealed = false;
         IsSecretPeeking = false;
+        ResetRecoveryDialog();
+        ResetAccessDialogState();
+        IsAccessDialogOpen = false;
         _session?.Dispose();
         _session = null;
         IsUnlocked = false;
